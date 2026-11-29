@@ -1,0 +1,27 @@
+{
+  "name": "__PIPELINE_ID__",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": __SKILL_DESCRIPTION_JSON__,
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "plan": "tsx src/cli.ts plan __PIPELINE_ID__ --config config/__PIPELINE_ID__.json",
+    "run": "tsx src/cli.ts run __PIPELINE_ID__ --config config/__PIPELINE_ID__.json",
+    "runs": "tsx src/cli.ts runs __PIPELINE_ID__ --config config/__PIPELINE_ID__.json",
+    "login": "tsx src/cli.ts login __PIPELINE_ID__ --config config/__PIPELINE_ID__.json"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "^1.7.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}
