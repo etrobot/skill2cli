@@ -1,0 +1,35 @@
+{
+  "storage": {
+    "root": "../data"
+  },
+  "source": {
+    "skillDir": "../vendor/video-explainer"
+  },
+  "llm": {
+    "mode": "custom",
+    "provider": "codebuddy",
+    "model": "deepseek-v4.1-flash",
+    "maxTokens": 32768,
+    "temperature": null,
+    "timeoutMs": 600000,
+    "maxRetries": 1,
+    "baseUrlEnv": "CODEBUDDY_BASE_URL",
+    "apiKeyEnv": "CODEBUDDY_API_KEY",
+    "authFile": "../auth.json"
+  },
+  "inputs": {
+    "topic": "CHANGE_ME",
+    "slug": "CHANGE_ME",
+    "mode": "motion",
+    "audience": "general",
+    "aspect": "16:9",
+    "voice": "kokoro:af_heart",
+    "captions": "auto",
+    "style": "default",
+    "durationSeconds": 60,
+    "share": false
+  },
+  "logging": {
+    "saveRawOutputs": true
+  }
+}

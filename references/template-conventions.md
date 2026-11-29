@@ -9,8 +9,9 @@ scaffolded code.
 ```
 src/lib/          primitives: errors, config loading, storage, logging, cleanup
 src/pipeline/core/  types, registry, runner, override handling
+src/pipeline/index.ts  side-effect imports, one per pipeline
 src/pipeline/<id>/  config schema, deps, stages, registration
-src/cli.ts        entry point, may import any layer
+src/cli.ts        entry point, pipeline-agnostic, may import any layer
 ```
 
 Rules enforced by `tests/architecture.test.ts` and `validate-cli.mjs`:
@@ -19,6 +20,36 @@ Rules enforced by `tests/architecture.test.ts` and `validate-cli.mjs`:
 - `pipeline` imports `lib` and `pipeline`; it never imports `cli`.
 - Only `deps.ts` may import `node:child_process`; stages call `ctx.deps.exec`.
 - No `__PLACEHOLDER__` tokens survive into `src/`.
+- `cli.ts` never imports a pipeline module directly; it imports
+  `src/pipeline/index.ts`, so adding a pipeline needs no CLI edit.
+
+## Multiple pipelines
+
+A CLI hosts one or more pipelines. Each module registers itself:
+
+```ts
+registerPipeline(pipeline, createRealDeps);
+```
+
+`registerPipeline(definition, createDeps)` stores both, so `cli.ts` can build
+deps for the pipeline the user selected without knowing its types. `cli.ts`
+uses `getPipelineEntry(id)`, `listPipelineIds()` and `defaultPipelineId()`; the
+default is the first id in sort order when the command omits one.
+
+Provenance lives in `.skill2cli.json` (schemaVersion 2):
+
+```json
+{ "schemaVersion": 2, "pipelines": [ { "pipelineId": "x", "stageIds": ["..."], "mapping": "MAPPING.md" } ] }
+```
+
+`PIPELINES.md` is the human-readable index of the same data. `--into <dir>`
+appends a pipeline module, one import in `src/pipeline/index.ts`, one marker
+entry and one `MAPPING-<id>.md`; it refuses to run unless the directory has a
+marker and `src/pipeline/index.ts` (older single-pipeline CLIs must be
+re-scaffolded). `--into --force` replaces only the named pipeline.
+
+`scripts/find-cli.mjs` scans a workspace for these markers, so a new skill can
+join an existing CLI instead of creating another project.
 
 ## Runner semantics
 
@@ -160,8 +191,8 @@ the OAuth flow and removes the prompt.
 ## Adding a stage later
 
 1. Append to `pipelineStages` in `stages.ts` with a unique kebab-case id.
-2. Update `MAPPING.md` and `.skill2cli.json.stageIds` (the validator compares
-   them in order).
+2. Update the pipeline's mapping file and its `stageIds` in `.skill2cli.json`
+   (the validator compares them in order).
 3. Return a partial state object; write artifacts through `ctx.run`.
 4. Re-run `npm test` and `validate-cli.mjs` — the stage order is part of the
    contract, so a silent reorder is a bug.

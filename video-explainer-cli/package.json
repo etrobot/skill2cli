@@ -1,0 +1,28 @@
+{
+  "name": "video-explainer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Turn any topic, article, codebase, or URL into a ~1-minute explainer video (60 to 75s target, 2-minute max) in Motion (default), Illustrated, or 3D style with web media, optional voiceover, synchronized captions, and a frame-pinned browser review page. Use when someone wants an animated explainer video.",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "plan": "tsx src/cli.ts plan video-explainer --config config/video-explainer.json",
+    "run": "tsx src/cli.ts run video-explainer --config config/video-explainer.json",
+    "runs": "tsx src/cli.ts runs video-explainer --config config/video-explainer.json",
+    "login": "tsx src/cli.ts login video-explainer --config config/video-explainer.json",
+    "setup": "./vendor/video-explainer/scripts/setup.sh --voice"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "^1.7.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

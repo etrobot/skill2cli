@@ -29,7 +29,7 @@ scaffolder; the rest is input for your curation.
 
 | Field | Meaning |
 |---|---|
-| `pipelineId` | kebab-case id, also the npm package name and directory name |
+| `pipelineId` | kebab-case id, unique inside the target CLI; also the npm package name of a new CLI |
 | `suggestedStages` | `{ id, title, description, sourceSection, sourceLine }`; first entry is `preflight` |
 | `suggestedInputs` | `{ name, type, hint }` with `type` in `string`, `number`, `boolean`, `array` |
 | `llm` | optional `{ mode, provider, model }` recording the user's AI access choice; omit it and the scaffolded config keeps `mode: "unset"` |
@@ -44,6 +44,19 @@ scaffolder; the rest is input for your curation.
 | `warnings` | what the heuristics could not decide; read them all |
 
 Edit the JSON in place. Keep the JSON valid and keep `preflight` first.
+
+## Target selection
+
+Mapping happens *into* a target. Before curating, run
+`node "$SKILL2CLI/scripts/find-cli.mjs" <workspace-root>`:
+
+- nothing found → a new CLI (`--out`);
+- one or more CLIs found → ask the user whether to add this skill as a pipeline
+  to one of them (`--into`) or to create a new CLI. Do not choose silently, and
+  do not open a second CLI just because it is simpler for you.
+
+A pipeline id collides only inside its own CLI, but ids should stay stable once
+published: they appear in config files, run directories and the mapping file.
 
 ## Stage boundaries
 

@@ -87,17 +87,18 @@ export function resolveConfigPaths<
   C extends {
     storage: { root: string };
     source: { skillDir: string | null };
-    llm: { authFile: string };
+    llm?: { authFile: string };
   },
 >(config: C, baseDir: string): C {
   const resolvePath = (value: string): string => (isAbsolute(value) ? value : resolve(baseDir, value));
-  return {
+  const resolved = {
     ...config,
     storage: { ...config.storage, root: resolvePath(config.storage.root) },
     source: {
       ...config.source,
       skillDir: config.source.skillDir === null ? null : resolvePath(config.source.skillDir),
     },
-    llm: { ...config.llm, authFile: resolvePath(config.llm.authFile) },
   };
+  if (config.llm === undefined) return resolved as C;
+  return { ...resolved, llm: { ...config.llm, authFile: resolvePath(config.llm.authFile) } } as C;
 }

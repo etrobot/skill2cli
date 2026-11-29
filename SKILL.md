@@ -30,6 +30,27 @@ SKILL2CLI=/absolute/path/to/skills/skill2cli
   model judgement step is fine: it becomes a stage that calls
   `ctx.deps.llm.complete` and writes its reply as an artifact.
 
+## Step 0 — Choose the target (ask the user)
+
+A new skill does not automatically get a new CLI. Look for existing ones first:
+
+```bash
+node "$SKILL2CLI/scripts/find-cli.mjs" <workspace-root>
+```
+
+It scans for `.skill2cli.json` markers and prints each CLI with its pipelines.
+One CLI hosts several pipelines, so adding a pipeline usually beats creating a
+second project.
+
+- No CLI found: create a new one (`--out`). Say so, then continue.
+- One or more found: ask the user with AskUserQuestion which target to use —
+  add the new skill as another pipeline to `<dir>` (`--into`, recommended when
+  the CLIs already exist in that workspace), or create a separate CLI (`--out`).
+  Never decide this silently.
+- If the pipeline id already exists in the chosen CLI, ask whether to replace
+  just that pipeline (`--force`) or to pick another id. `--force` on `--into`
+  never touches the other pipelines or the shared `cli.ts`/`lib`.
+
 ## Step 1 — Inspect
 
 ```bash
@@ -67,7 +88,11 @@ Rules:
 - `llm.provider` / `llm.model` must be ids that exist in the pi-ai catalog when
   mode is `pi`; ask the user which provider they use rather than inventing one.
 - Anything that is judgement stays in the source skill and out of the CLI.
-- Keep the source section and line in each stage so `MAPPING.md` can point back.
+- Keep the source section and line in each stage so the mapping file can point
+  back (`MAPPING.md` for the first pipeline, `MAPPING-<id>.md` for added ones).
+- A pipeline id must be unique inside the target CLI. Renaming the pipeline
+  means editing `pipelineId` in the IR before scaffolding, not renaming files
+  afterwards.
 
 See `references/mapping-rules.md` for the construct-by-construct table and
 worked examples.
@@ -75,17 +100,27 @@ worked examples.
 ## Step 3 — Scaffold
 
 ```bash
+# new CLI
 node "$SKILL2CLI/scripts/scaffold-cli.mjs" <work-dir>/skill-ir.json --out <cli-dir>
-cd <cli-dir> && npm install
+
+# add a pipeline to an existing CLI (the target the user picked in Step 0)
+node "$SKILL2CLI/scripts/scaffold-cli.mjs" <work-dir>/skill-ir.json --into <cli-dir>
+
+cd <cli-dir> && npm install   # only needed once per CLI
 ```
 
-`--force` replaces only a directory that still has its `.skill2cli.json`
-marker, so it never deletes unrelated work.
+`--out --force` replaces only a directory that still has its `.skill2cli.json`
+marker, so it never deletes unrelated work. `--into` writes only the new
+pipeline module, its config and `MAPPING-<id>.md`, appends one import to
+`src/pipeline/index.ts`, and refreshes `.skill2cli.json` plus `PIPELINES.md`; the
+shared `src/lib`, `src/pipeline/core` and `src/cli.ts` are left untouched.
 
-The generator writes 34 files: the skeleton (`src/lib`, `src/lib/llm`,
+`--out` writes 36 files: the skeleton (`src/lib`, `src/lib/llm`,
 `src/pipeline/core`, `src/cli.ts`, tests, tsconfig), the pipeline module
-(`config.ts`, `deps.ts`, `stages.ts`, `index.ts`), `config/<id>.json`,
-`README.md`, `MAPPING.md` and the provenance marker.
+(`config.ts`, `deps.ts`, `stages.ts`, `index.ts`), `src/pipeline/index.ts`,
+`config/<id>.json`, `README.md`, `MAPPING.md`, `PIPELINES.md` and the provenance
+marker. `--into` adds 8 files: the four pipeline module files, `config/<id>.json`,
+`MAPPING-<id>.md`, plus the updated marker and `PIPELINES.md`.
 
 ## AI access
 
@@ -182,26 +217,30 @@ npx tsx src/cli.ts runs <id> --config config/<id>.json
 A conversion is done only when all of these hold:
 
 - `validate-cli.mjs` prints `PASS` with no `FAIL` line, and `tsc --noEmit` is clean.
+  It checks every pipeline listed in `.skill2cli.json`, including that each is
+  imported by `src/pipeline/index.ts` and that `PIPELINES.md` lists it.
 - `npm test` passes the architecture tests and the LLM resolution tests.
-- `plan` prints the `LLM:` line for the mode the user chose, never `unset`:
+- `plan` works for the new pipeline id and the pipelines that already existed in
+  that CLI, and prints `LLM:` for the mode the user chose, never `unset`:
   `custom ... auth=ok` or `pi ... auth=ok|missing` with an actionable detail.
   For `pi` without credentials, confirm the message points at `npm run login`
   and mention that it needs a browser sign-in and a terminal.
 - One real run writes `data/pipelines/<id>/runs/<runId>/` where `run.json`
   shows every stage `succeeded` and `events.jsonl` has increasing `seq`.
 - A bad config exits 2; a failing stage exits 1; `--set` on an unknown input
-  exits 2.
+  exits 2; an unknown pipeline id exits 2 and lists the known ids.
 
 If a stage needs a model and no credential is available in this environment, do
 not fake it: verify `preflight`, `plan`, the validator and the LLM resolution
-tests, then record the unverified stage under "Known gaps" in `MAPPING.md`.
+tests, then record the unverified stage under "Known gaps" in the pipeline's
+mapping file.
 
 ## Step 6 — Report
 
-Report the source skill, pipeline id, CLI directory, the stage list with the
-source section each came from, the inputs and their CLI overrides, what was
-deliberately not converted, and the verification evidence (validator summary,
-run id, test result). Keep it short.
+Report the source skill, the target (new CLI or which existing CLI gained a
+pipeline), pipeline id, the stage list with the source section each came from,
+the inputs and their CLI overrides, what was deliberately not converted, and the
+verification evidence (validator summary, run id, test result). Keep it short.
 
 ## What the generated CLI offers
 
@@ -211,6 +250,10 @@ run id, test result). Keep it short.
 | `run <id> --config <path> [--set k=v]...` | run stages, write a run directory |
 | `runs <id> [--config <path>]` | list runs, status and failed stage |
 | `login <id> --config <path> [--provider <id>]` | provider OAuth login through pi-ai, credentials to `llm.authFile` |
+
+Every command accepts the pipeline id; omitting it uses the first id in sort
+order. `PIPELINES.md` lists the ids in a CLI and `.skill2cli.json` is the
+machine-readable marker `find-cli.mjs` and `--into` rely on.
 
 Exit codes: `0` success, `1` failed run, `2` usage or config error. Storage:
 `data/pipelines/<id>/runs/<runId>/{run.json,events.jsonl,artifacts/,evidence/}`.
@@ -224,16 +267,18 @@ Config is strict JSON: an unknown key is an error, not a warning.
 - Never choose an AI backend on the user's behalf. Ask first, record the answer
   in the IR, and never ship a config whose `llm.mode` is still `unset`.
 - Never modify the source skill; copy what you need into the generated project.
-- One skill per CLI. Several skills become several projects, not one mega-CLI.
+- One CLI hosts several pipelines. Add a pipeline when the CLI already exists
+  and the user agrees; do not create a second project for every skill, and do
+  not merge unrelated skills into one pipeline.
 - Dependencies stay at `zod`, `tsx` and `@earendil-works/pi-ai`. Do not add a
   second AI SDK, and do not call provider HTTP APIs directly from a stage.
 - Do not add retries, caching, streaming or concurrency the source skill does
   not ask for.
-- No new documentation files beyond the generated `README.md` and `MAPPING.md`.
+- No new documentation files beyond the generated `README.md`, `PIPELINES.md`
+  and mapping files.
 
 ## References
 
 - `references/mapping-rules.md` — construct-by-construct conversion table, IR
   field reference, worked examples, failure modes.
-- `references/template-conventions.md` — the pipeline-template conventions the
-  skeleton mirrors, and where each one lives in the generated project.
+- `references/template-conventions.md` — the pipeline-template conventions the  skeleton mirrors, and where each one lives in the generated project.

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "skill2cli",
+  "generatedAt": "2026-11-29T03:54:50.434Z",
+  "pipelineId": "video-explainer",
+  "source": {
+    "dir": "/tmp/video-explainer-src/skills/video-explainer",
+    "skillFile": "/tmp/video-explainer-src/skills/video-explainer/SKILL.md",
+    "sha256": "3155477679d562a42662928b3370696ef3bb40c32e480420259811f60b6bd6ec",
+    "bytes": 8577
+  },
+  "stageIds": [
+    "preflight",
+    "prepare-project",
+    "write-script",
+    "narrate",
+    "build-graphics",
+    "render-preview",
+    "render-draft-qa",
+    "render-final"
+  ],
+  "warnings": []
+}

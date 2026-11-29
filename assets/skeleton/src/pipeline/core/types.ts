@@ -36,6 +36,12 @@ export interface PipelineDefinition<C, D, S> {
   finalize?(ctx: StageContext<C, D>, state: S, outcome: FinalizeOutcome): Promise<void>;
 }
 
+/** A pipeline plus the factory that builds its dependencies for one run. */
+export interface RegisteredPipeline<C, D, S> {
+  definition: PipelineDefinition<C, D, S>;
+  createDeps(config: C): D;
+}
+
 export interface RunOutcome<S> {
   runId: string;
   runDir: string;

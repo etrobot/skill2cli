@@ -3,32 +3,45 @@ import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface, type Interface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
+import type { ZodType } from 'zod';
 import { readJsonConfig } from './lib/config/load.js';
 import { ConfigError, LlmError, PipelineError, toLogError } from './lib/errors.js';
+import type { LlmConfig } from './lib/llm/config.js';
 import { describeLlmSafe, loginLlm } from './lib/llm/index.js';
-import { JsonlLogger } from './lib/log/jsonl-logger.js';
 import { processCleanup } from './lib/process/cleanup.js';
 import { RunStore } from './lib/storage/run-store.js';
 import { applyOverrides, resolveConfigPaths } from './pipeline/core/overrides.js';
-import { getPipeline, listPipelineIds } from './pipeline/core/registry.js';
+import { defaultPipelineId, getPipelineEntry, listPipelineIds } from './pipeline/core/registry.js';
 import { runPipeline } from './pipeline/core/runner.js';
-import type { PipelineDefinition } from './pipeline/core/types.js';
-import { PIPELINE_ID } from './pipeline/__PIPELINE_ID__/index.js';
-import { createRealDeps, type PipelineDeps } from './pipeline/__PIPELINE_ID__/deps.js';
-import type { PipelineConfig } from './pipeline/__PIPELINE_ID__/config.js';
-import type { PipelineState } from './pipeline/__PIPELINE_ID__/stages.js';
+import type { RegisteredPipeline } from './pipeline/core/types.js';
+// Registers every pipeline in src/pipeline/index.ts.
+import './pipeline/index.js';
 
 const USAGE = `Usage:
-  cli plan  <pipeline> --config <path> [--set key=value]...
-  cli run   <pipeline> --config <path> [--set key=value]...
-  cli runs  <pipeline> [--config <path>]
-  cli login <pipeline> --config <path> [--provider <providerId>]
+  cli plan  [pipeline] --config <path> [--set key=value]...
+  cli run   [pipeline] --config <path> [--set key=value]...
+  cli runs  [pipeline] [--config <path>]
+  cli login [pipeline] --config <path> [--provider <providerId>]
 
-Pipelines: ${listPipelineIds().join(', ')}. Default: ${PIPELINE_ID}.`;
+Pipelines: ${listPipelineIds().join(', ') || '<none>'}. Default: ${listPipelineIds().length > 0 ? defaultPipelineId() : '<none>'}.`;
 
 const EXIT_OK = 0;
 const EXIT_FAILURE = 1;
 const EXIT_USAGE = 2;
+
+/**
+ * The CLI is pipeline-agnostic. Each pipeline validates its own config with its
+ * own zod schema; this shape is the common part every pipeline config has.
+ */
+interface CliConfig {
+  storage: { root: string };
+  source: { skillDir: string | null };
+  llm?: LlmConfig;
+  inputs: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+type Entry = RegisteredPipeline<CliConfig, unknown, Record<string, unknown>>;
 
 interface ParsedCli {
   command: string;
@@ -37,11 +50,6 @@ interface ParsedCli {
   sets: string[];
   provider?: string;
 }
-
-type Config = PipelineConfig;
-type Deps = PipelineDeps;
-type State = PipelineState;
-type Definition = PipelineDefinition<Config, Deps, State>;
 
 function parseCli(argv: string[]): ParsedCli | string {
   let values: { config?: string; set?: string[]; help?: boolean; provider?: string };
@@ -68,12 +76,11 @@ function parseCli(argv: string[]): ParsedCli | string {
 
   const [command, pipelineArg] = positionals;
   if (!command) return USAGE;
-  const pipelineId = pipelineArg ?? PIPELINE_ID;
   if (positionals.length > 2) return `Unexpected argument "${positionals[2]}".\n\n${USAGE}`;
 
   return {
     command,
-    pipelineId,
+    pipelineId: pipelineArg ?? defaultPipelineId(),
     ...(values.config ? { configPath: values.config } : {}),
     sets: values.set ?? [],
     ...(values.provider ? { provider: values.provider } : {}),
@@ -93,48 +100,60 @@ function printError(err: unknown): number {
   return err instanceof ConfigError ? EXIT_USAGE : EXIT_FAILURE;
 }
 
+function entryFor(pipelineId: string): Entry {
+  return getPipelineEntry<CliConfig, unknown, Record<string, unknown>>(pipelineId);
+}
+
 async function load(
+  entry: Entry,
   configPath: string,
   sets: readonly string[],
-): Promise<{ definition: Definition; config: Config; overrides: Record<string, unknown> }> {
-  const definition = getPipeline<Config, Deps, State>(PIPELINE_ID);
-  const raw = await readJsonConfig(configPath, definition.configSchema);
-  const applied = applyOverrides(raw, definition.configSchema, sets);
-  return {
-    definition,
-    config: resolveConfigPaths(applied.config, dirname(configPath)),
-    overrides: applied.recorded,
-  };
+): Promise<{ config: CliConfig; overrides: Record<string, unknown> }> {
+  const raw = (await readJsonConfig(configPath, entry.definition.configSchema)) as CliConfig;
+  const schema = entry.definition.configSchema as unknown as ZodType<CliConfig>;
+  const applied = applyOverrides(raw, schema, sets);
+  return { config: resolveConfigPaths(applied.config, dirname(configPath)), overrides: applied.recorded };
 }
 
 async function planCommand(cli: ParsedCli): Promise<number> {
-  getPipeline<Config, Deps, State>(cli.pipelineId);
   if (!cli.configPath) {
     process.stderr.write(`--config is required.\n\n${USAGE}\n`);
     return EXIT_USAGE;
   }
   const configPath = resolve(cli.configPath);
-  const { definition, config, overrides } = await load(configPath, cli.sets);
+  const entry = entryFor(cli.pipelineId);
+  const { config, overrides } = await load(entry, configPath, cli.sets);
 
-  const llm = await describeLlmSafe(config.llm);
-  process.stdout.write(`Pipeline ${definition.id} (${definition.stages.length} stages)\n`);
-  definition.stages.forEach((stage, index) => {
+  process.stdout.write(`Pipeline ${entry.definition.id} (${entry.definition.stages.length} stages)\n`);
+  entry.definition.stages.forEach((stage, index) => {
     process.stdout.write(`  ${String(index + 1).padStart(2, ' ')}. ${stage.id} — ${stage.description}\n`);
   });
   process.stdout.write(`Config: ${configPath}\n`);
-  process.stdout.write(
-    `LLM: ${llm.backend} ${llm.provider ?? '-'}/${llm.model ?? '-'} auth=${llm.authenticated ? 'ok' : 'missing'} — ${llm.detail}\n`,
-  );
-  if (config.llm.mode === 'unset') {
+
+  if (config.llm === undefined) {
+    process.stdout.write('LLM: none (this pipeline has no llm config)\n');
+  } else {
+    const llm = await describeLlmSafe(config.llm);
     process.stdout.write(
-      'LLM mode is unset: choose "custom" (own endpoint and key), "pi" (npm run login, may open a browser) or "off" before shipping.\n',
+      `LLM: ${llm.backend} ${llm.provider ?? '-'}/${llm.model ?? '-'} auth=${llm.authenticated ? 'ok' : 'missing'} — ${llm.detail}\n`,
     );
+    if (config.llm.mode === 'unset') {
+      process.stdout.write(
+        'LLM mode is unset: choose "custom" (own endpoint and key), "pi" (npm run login, may open a browser) or "off" before shipping.\n',
+      );
+    }
   }
+
   process.stdout.write(`${JSON.stringify({ config, overrides }, null, 2)}\n`);
   return EXIT_OK;
 }
 
-async function execute(configPath: string, config: Config, overrides: Record<string, unknown>, definition: Definition): Promise<number> {
+async function execute(
+  configPath: string,
+  entry: Entry,
+  config: CliConfig,
+  overrides: Record<string, unknown>,
+): Promise<number> {
   let activeRun: RunStore | undefined;
   processCleanup.install({
     onInterrupt: async (signal) => {
@@ -142,20 +161,18 @@ async function execute(configPath: string, config: Config, overrides: Record<str
       await activeRun.updateManifest({
         status: 'failed',
         finishedAt: new Date().toISOString(),
-        error: toLogError(
-          new PipelineError('RUN_INTERRUPTED', `Run interrupted by ${signal}.`, { signal }),
-        ),
+        error: toLogError(new PipelineError('RUN_INTERRUPTED', `Run interrupted by ${signal}.`, { signal })),
       });
     },
   });
 
   try {
-    const outcome = await runPipeline({
-      definition,
+    const outcome = await runPipeline<CliConfig, unknown, Record<string, unknown>>({
+      definition: entry.definition,
       configPath,
       config,
       overrides,
-      deps: createRealDeps(config),
+      deps: entry.createDeps(config),
       storageRoot: config.storage.root,
       mirror: true,
       onRunCreated: (run) => {
@@ -172,14 +189,14 @@ async function execute(configPath: string, config: Config, overrides: Record<str
 }
 
 async function runCommand(cli: ParsedCli): Promise<number> {
-  getPipeline<Config, Deps, State>(cli.pipelineId);
   if (!cli.configPath) {
     process.stderr.write(`--config is required.\n\n${USAGE}\n`);
     return EXIT_USAGE;
   }
   const configPath = resolve(cli.configPath);
-  const { definition, config, overrides } = await load(configPath, cli.sets);
-  return execute(configPath, config, overrides, definition);
+  const entry = entryFor(cli.pipelineId);
+  const { config, overrides } = await load(entry, configPath, cli.sets);
+  return execute(configPath, entry, config, overrides);
 }
 
 interface LoginPrompt {
@@ -245,18 +262,25 @@ async function loginCommand(cli: ParsedCli): Promise<number> {
     return EXIT_USAGE;
   }
   const configPath = resolve(cli.configPath);
-  const { config } = await load(configPath, cli.sets);
-  if (config.llm.mode === 'off') {
+  const entry = entryFor(cli.pipelineId);
+  const { config } = await load(entry, configPath, cli.sets);
+  const llm = config.llm;
+  if (llm === undefined) {
+    throw new ConfigError('CONFIG_INVALID', 'This pipeline has no llm config, so there is nothing to log in to.', {
+      pipelineId: entry.definition.id,
+    });
+  }
+  if (llm.mode === 'off') {
     throw new ConfigError('CONFIG_INVALID', 'llm.mode is "off"; set it to "pi" or "custom" before logging in.', {});
   }
   if (process.stdin.isTTY !== true) {
     throw new ConfigError(
       'LOGIN_TTY_REQUIRED',
       'login needs an interactive terminal because the provider sign-in can ask for input or open a browser. Run it in a terminal, or run "npx @earendil-works/pi-ai login <provider>" and point llm.authFile at the auth.json it writes.',
-      { provider: cli.provider ?? config.llm.provider },
+      { provider: cli.provider ?? llm.provider },
     );
   }
-  const providerId = cli.provider ?? config.llm.provider;
+  const providerId = cli.provider ?? llm.provider;
   const controller = new AbortController();
   processCleanup.install({
     onInterrupt: async () => {
@@ -269,7 +293,7 @@ async function loginCommand(cli: ParsedCli): Promise<number> {
     process.stdout.write(
       `Signing in to ${providerId}. The provider may open a browser or print a device code; follow the prompts.\n`,
     );
-    const result = await loginLlm(config.llm, providerId, {
+    const result = await loginLlm(llm, providerId, {
       signal: controller.signal,
       prompt: (prompt) => askPrompt(rl, prompt),
       notify: (event) => showAuthEvent(event),
@@ -284,17 +308,17 @@ async function loginCommand(cli: ParsedCli): Promise<number> {
 }
 
 async function runsCommand(cli: ParsedCli): Promise<number> {
-  getPipeline<Config, Deps, State>(cli.pipelineId);
+  const entry = entryFor(cli.pipelineId);
   const storageRoot = cli.configPath
-    ? (await load(resolve(cli.configPath), cli.sets)).config.storage.root
+    ? (await load(entry, resolve(cli.configPath), cli.sets)).config.storage.root
     : join(process.cwd(), 'data');
-  const runsDir = join(storageRoot, 'pipelines', cli.pipelineId, 'runs');
+  const runsDir = join(storageRoot, 'pipelines', entry.definition.id, 'runs');
 
   let ids: string[];
   try {
     ids = (await readdir(runsDir, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
+      .filter((dirent) => dirent.isDirectory())
+      .map((dirent) => dirent.name)
       .sort();
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {

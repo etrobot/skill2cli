@@ -39,6 +39,8 @@ const REQUIRED_FILES = [
   'src/pipeline/core/registry.ts',
   'src/pipeline/core/runner.ts',
   'src/pipeline/core/overrides.ts',
+  'src/pipeline/index.ts',
+  'PIPELINES.md',
   'tests/architecture.test.ts',
   'tests/llm-resolve.test.ts',
 ];
@@ -123,18 +125,30 @@ async function main() {
     return;
   }
 
-  const pipelineId = marker.pipelineId;
-  record(typeof pipelineId === 'string' && pipelineId.length > 0, 'marker has pipelineId', String(pipelineId));
+  const pipelines = Array.isArray(marker.pipelines)
+    ? marker.pipelines
+    : typeof marker.pipelineId === 'string'
+      ? [{ pipelineId: marker.pipelineId, stageIds: marker.stageIds ?? [], mapping: 'MAPPING.md' }]
+      : [];
+  record(
+    pipelines.length > 0 && pipelines.every((entry) => typeof entry.pipelineId === 'string' && entry.pipelineId.length > 0),
+    'marker lists at least one pipeline',
+    pipelines.map((entry) => entry.pipelineId).join(', '),
+  );
+  const pipelineId = pipelines[0]?.pipelineId ?? '';
+  record(marker.schemaVersion === 2, 'marker schemaVersion is 2 (multi-pipeline)', String(marker.schemaVersion));
 
   const missing = [];
   for (const file of REQUIRED_FILES) {
     if (!(await exists(join(cliDir, file)))) missing.push(file);
   }
-  if (!missing.includes(`config/${pipelineId}.json`) && !(await exists(join(cliDir, 'config', `${pipelineId}.json`)))) {
-    missing.push(`config/${pipelineId}.json`);
-  }
-  for (const file of ['config.ts', 'deps.ts', 'stages.ts', 'index.ts']) {
-    if (!(await exists(join(srcRoot, 'pipeline', pipelineId, file)))) missing.push(`src/pipeline/${pipelineId}/${file}`);
+  for (const entry of pipelines) {
+    const id = entry.pipelineId;
+    if (!(await exists(join(cliDir, 'config', `${id}.json`)))) missing.push(`config/${id}.json`);
+    for (const file of ['config.ts', 'deps.ts', 'stages.ts', 'index.ts']) {
+      if (!(await exists(join(srcRoot, 'pipeline', id, file)))) missing.push(`src/pipeline/${id}/${file}`);
+    }
+    if (typeof entry.mapping === 'string' && !(await exists(join(cliDir, entry.mapping)))) missing.push(entry.mapping);
   }
   record(missing.length === 0, 'required files exist', missing.length === 0 ? undefined : missing.join(', '));
 
@@ -150,7 +164,17 @@ async function main() {
   }
   record(leftover.length === 0, 'no scaffold placeholders left', leftover.slice(0, 5).join(', '));
 
-  for (const file of ['package.json', 'tsconfig.json', `config/${pipelineId}.json`]) {
+  for (const entry of pipelines) {
+    const file = `config/${entry.pipelineId}.json`;
+    try {
+      JSON.parse(await readFile(join(cliDir, file), 'utf8'));
+      record(true, `${file} is valid JSON`);
+    } catch (err) {
+      record(false, `${file} is valid JSON`, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  for (const file of ['package.json', 'tsconfig.json']) {
     try {
       JSON.parse(await readFile(join(cliDir, file), 'utf8'));
       record(true, `${file} is valid JSON`);
@@ -161,7 +185,7 @@ async function main() {
 
   try {
     const pkg = JSON.parse(await readFile(join(cliDir, 'package.json'), 'utf8'));
-    record(pkg.name === pipelineId, 'package name matches pipeline id', `name=${String(pkg.name)}`);
+    record(pkg.name === pipelineId, 'package name matches the first pipeline id', `name=${String(pkg.name)}`);
     record(typeof pkg.scripts?.run === 'string', 'package.json has a run script');
     record(typeof pkg.scripts?.login === 'string', 'package.json has a login script');
     record(
@@ -170,22 +194,25 @@ async function main() {
       String(pkg.dependencies?.['@earendil-works/pi-ai'] ?? 'missing'),
     );
   } catch {
-    record(false, 'package name matches pipeline id', 'package.json unreadable');
+    record(false, 'package name matches the first pipeline id', 'package.json unreadable');
   }
 
-  try {
-    const config = JSON.parse(await readFile(join(cliDir, 'config', `${pipelineId}.json`), 'utf8'));
-    const llm = config.llm;
-    const llmKeys = ['mode', 'provider', 'model', 'maxTokens', 'timeoutMs', 'baseUrlEnv', 'apiKeyEnv', 'authFile'];
-    const missingLlm = llm === null || typeof llm !== 'object' ? llmKeys : llmKeys.filter((key) => !(key in llm));
-    record(missingLlm.length === 0, 'config/llm has the generated keys', missingLlm.join(', '));
-    const mode = llm?.mode;
-    record(['unset', 'custom', 'pi', 'off'].includes(mode), 'llm.mode is a known value', String(mode));
-    if (mode === 'unset') {
-      warn('llm.mode is unset: ask the user (own endpoint, pi login with browser sign-in, or off) before shipping');
+  for (const entry of pipelines) {
+    const file = `config/${entry.pipelineId}.json`;
+    try {
+      const config = JSON.parse(await readFile(join(cliDir, file), 'utf8'));
+      const llm = config.llm;
+      const llmKeys = ['mode', 'provider', 'model', 'maxTokens', 'timeoutMs', 'baseUrlEnv', 'apiKeyEnv', 'authFile'];
+      const missingLlm = llm === null || typeof llm !== 'object' ? llmKeys : llmKeys.filter((key) => !(key in llm));
+      record(missingLlm.length === 0, `${file}: llm has the generated keys`, missingLlm.join(', '));
+      const mode = llm?.mode;
+      record(['unset', 'custom', 'pi', 'off'].includes(mode), `${file}: llm.mode is a known value`, String(mode));
+      if (mode === 'unset') {
+        warn(`${file}: llm.mode is unset — ask the user (own endpoint, pi login with browser sign-in, or off) before shipping`);
+      }
+    } catch (err) {
+      record(false, `${file}: llm has the generated keys`, err instanceof Error ? err.message : String(err));
     }
-  } catch (err) {
-    record(false, 'config/llm has the generated keys', err instanceof Error ? err.message : String(err));
   }
 
   const tsFiles = (await listFiles(srcRoot)).filter((file) => file.endsWith('.ts'));
@@ -223,31 +250,40 @@ async function main() {
   record(spawnViolations.length === 0, 'no child_process in stage files', spawnViolations.join(', '));
   record(aiViolations.length === 0, 'pi-ai imported only from src/lib/llm', aiViolations.join(', '));
 
-  const stagesPath = join(srcRoot, 'pipeline', pipelineId, 'stages.ts');
-  let stageIds = [];
-  if (await exists(stagesPath)) {
-    const source = await readFile(stagesPath, 'utf8');
-    const start = source.indexOf('pipelineStages');
-    const slice = start === -1 ? source : source.slice(start);
-    stageIds = [...slice.matchAll(/id:\s*['"]([^'"]+)['"]/g)].map((match) => match[1]);
-    const notImplemented = (source.match(/STAGE_NOT_IMPLEMENTED/g) ?? []).length;
-    record(stageIds.length > 0, 'stages.ts declares stages', stageIds.join(', '));
-    if (notImplemented > 0) {
-      warn(`${notImplemented} stage(s) still throw STAGE_NOT_IMPLEMENTED`);
+  const registrySource = (await exists(join(srcRoot, 'pipeline', 'index.ts')))
+    ? await readFile(join(srcRoot, 'pipeline', 'index.ts'), 'utf8')
+    : '';
+  let notImplementedTotal = 0;
+  for (const entry of pipelines) {
+    const id = entry.pipelineId;
+    const stagesPath = join(srcRoot, 'pipeline', id, 'stages.ts');
+    let stageIds = [];
+    if (await exists(stagesPath)) {
+      const source = await readFile(stagesPath, 'utf8');
+      const start = source.indexOf('pipelineStages');
+      const slice = start === -1 ? source : source.slice(start);
+      stageIds = [...slice.matchAll(/id:\s*['"]([^'"]+)['"]/g)].map((match) => match[1]);
+      notImplementedTotal += (source.match(/STAGE_NOT_IMPLEMENTED/g) ?? []).length;
+      record(stageIds.length > 0, `${id}: stages.ts declares stages`, stageIds.join(', '));
     } else {
-      record(true, 'all stages have implementations');
+      record(false, `${id}: stages.ts exists`);
     }
+
+    record(
+      Array.isArray(entry.stageIds) && entry.stageIds.join(',') === stageIds.join(','),
+      `${id}: marker stageIds match stages.ts in order`,
+      `marker=${(entry.stageIds ?? []).join(',')} file=${stageIds.join(',')}`,
+    );
+    const badStageIds = stageIds.filter((stageId) => !/^[a-z0-9][a-z0-9-]*$/.test(stageId));
+    record(badStageIds.length === 0, `${id}: stage ids are kebab-case`, badStageIds.join(', '));
+    record(registrySource.includes(`./${id}/index.js`), `${id}: imported by src/pipeline/index.ts`);
   }
 
-  const declared = Array.isArray(marker.stageIds) ? marker.stageIds : null;
-  record(
-    declared !== null && declared.join(',') === stageIds.join(','),
-    'marker stageIds match stages.ts in order',
-    declared === null ? 'marker.stageIds missing' : `marker=${declared.join(',')} file=${stageIds.join(',')}`,
-  );
-
-  const badStageIds = stageIds.filter((id) => !/^[a-z0-9][a-z0-9-]*$/.test(id));
-  record(badStageIds.length === 0, 'stage ids are kebab-case', badStageIds.join(', '));
+  if (notImplementedTotal > 0) {
+    warn(`${notImplementedTotal} stage(s) still throw STAGE_NOT_IMPLEMENTED`);
+  } else {
+    record(true, 'all stages have implementations');
+  }
 
   if (typecheck) {
     if (!(await exists(join(cliDir, 'node_modules', 'typescript')))) {
