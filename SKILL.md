@@ -115,12 +115,13 @@ pipeline module, its config and `MAPPING-<id>.md`, appends one import to
 `src/pipeline/index.ts`, and refreshes `.skill2cli.json` plus `PIPELINES.md`; the
 shared `src/lib`, `src/pipeline/core` and `src/cli.ts` are left untouched.
 
-`--out` writes 36 files: the skeleton (`src/lib`, `src/lib/llm`,
+`--out` writes 37 files: the skeleton (`src/lib`, `src/module`, `src/lib/llm`,
 `src/pipeline/core`, `src/cli.ts`, tests, tsconfig), the pipeline module
 (`config.ts`, `deps.ts`, `stages.ts`, `index.ts`), `src/pipeline/index.ts`,
 `config/<id>.json`, `README.md`, `MAPPING.md`, `PIPELINES.md` and the provenance
-marker. `--into` adds 8 files: the four pipeline module files, `config/<id>.json`,
-`MAPPING-<id>.md`, plus the updated marker and `PIPELINES.md`.
+marker. `--into` adds 8 files: the four pipeline module files,
+`config/<id>.json`, `MAPPING-<id>.md`, plus the updated marker and
+`PIPELINES.md` (9 on first use, when it also creates `src/module/inputs/`).
 
 ## AI access
 
@@ -176,6 +177,9 @@ reference. Replace each stub, in order.
 - Process, network and filesystem effects belong in `deps.ts`. Stage bodies call
   `ctx.deps.*`. Add a method to `PipelineDeps` instead of importing
   `node:child_process` in a stage.
+- Pure domain rules (matching, scoring, formatting, parsing) belong in
+  `src/module/<topic>/`: no I/O and no imports from `pipeline`. Stages call it.
+  The module layer is shared, so a second pipeline can reuse it unchanged.
 - Pass arguments as arrays to `ctx.deps.exec`. Never build a shell string from
   config or user input.
 - Persist every stage result with

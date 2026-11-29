@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { StorageError } from '../errors.js';
@@ -79,6 +79,9 @@ export class RunStore {
     assertSafeRunId(runId);
     const store = new RunStore(resolvedRoot, pipelineId, runId);
     await ensureDirExclusive(store.dir);
+    // Created up front so every run has the same shape, even before a stage writes.
+    await mkdir(store.artifactsDir, { recursive: true });
+    await mkdir(store.evidenceDir, { recursive: true });
     await writeJsonAtomic(store.manifestPath, {
       runId,
       pipelineId,

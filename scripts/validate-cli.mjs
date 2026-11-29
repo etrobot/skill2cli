@@ -40,6 +40,7 @@ const REQUIRED_FILES = [
   'src/pipeline/core/runner.ts',
   'src/pipeline/core/overrides.ts',
   'src/pipeline/index.ts',
+  'src/module/inputs/index.ts',
   'PIPELINES.md',
   'tests/architecture.test.ts',
   'tests/llm-resolve.test.ts',
@@ -48,7 +49,7 @@ const REQUIRED_FILES = [
 const SKIP_DIRS = new Set(['node_modules', '.git', 'data', 'dist', '.tmp']);
 const TEXT_EXTENSIONS = new Set(['.ts', '.mjs', '.js', '.json', '.md', '.txt', '.yml', '.yaml', '.sh']);
 const PLACEHOLDER_TOKEN = /__[A-Z][A-Z0-9_]*__/;
-const RANK = { lib: 0, pipeline: 1, cli: 2 };
+const RANK = { lib: 0, module: 1, pipeline: 2, cli: 3 };
 
 const results = [];
 let errorCount = 0;
@@ -240,7 +241,7 @@ async function main() {
         continue;
       }
       const toLayer = layerOf(candidate, srcRoot);
-      if (fromLayer !== null && toLayer !== null && (RANK[toLayer] ?? 3) > (RANK[fromLayer] ?? 3)) {
+      if (fromLayer !== null && toLayer !== null && (RANK[toLayer] ?? 4) > (RANK[fromLayer] ?? 4)) {
         layerViolations.push(`${relative(cliDir, file)} (${fromLayer}) -> ${specifier} (${toLayer})`);
       }
     }

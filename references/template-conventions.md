@@ -8,6 +8,7 @@ scaffolded code.
 
 ```
 src/lib/          primitives: errors, config loading, storage, logging, cleanup
+src/module/       pure domain rules shared by pipelines: no I/O, no pipeline import
 src/pipeline/core/  types, registry, runner, override handling
 src/pipeline/index.ts  side-effect imports, one per pipeline
 src/pipeline/<id>/  config schema, deps, stages, registration
@@ -16,8 +17,10 @@ src/cli.ts        entry point, pipeline-agnostic, may import any layer
 
 Rules enforced by `tests/architecture.test.ts` and `validate-cli.mjs`:
 
+- Imports only go downward: `lib <- module <- pipeline <- cli`.
 - `lib` imports `lib` only (plus `node:*` and npm dependencies).
-- `pipeline` imports `lib` and `pipeline`; it never imports `cli`.
+- `module` is pure: it may import `lib`, never `pipeline` or `cli`.
+- `pipeline` imports `module`, `lib` and `pipeline`; it never imports `cli`.
 - Only `deps.ts` may import `node:child_process`; stages call `ctx.deps.exec`.
 - No `__PLACEHOLDER__` tokens survive into `src/`.
 - `cli.ts` never imports a pipeline module directly; it imports
@@ -74,6 +77,14 @@ Stage statuses are exactly `pending | running | succeeded | failed | not-run`.
 
 - `storage.root` is resolved against the config file's directory and must not be
   `/`, the home directory or the OS temp dir. Those are rejected on purpose.
+- Layout mirrors the pipeline template:
+  `data/pipelines/<id>/runs/<runId>/{run.json,events.jsonl,artifacts/,evidence/}`
+  and `data/pipelines/<id>/store/<namespace>/<key>.json`.
+- `artifacts/` and `evidence/` are created when the run is created, so every run
+  has the same shape even before a stage writes.
+- The resolved config is snapshotted into `run.json`
+  (`configPath`, `configSha256`, `configSnapshot`, `overrides`); the persistent
+  pipeline-level state is a separate `PipelineStore`, not a copy of the config.
 - `RunStore` writes everything atomically (temp file, fsync, rename).
 - Artifact names are path segments validated by `assertSafeKey`; traversal
   attempts raise `STORAGE_UNSAFE_KEY`.

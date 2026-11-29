@@ -17,7 +17,7 @@ async function listTsFiles(dir: string): Promise<string[]> {
   return files.sort();
 }
 
-const RANK: Record<string, number> = { lib: 0, pipeline: 1, cli: 2 };
+const RANK: Record<string, number> = { lib: 0, module: 1, pipeline: 2, cli: 3 };
 
 function layerOf(file: string): string {
   const rel = relative(srcRoot, file);
@@ -42,14 +42,14 @@ function isInside(parent: string, child: string): boolean {
 }
 
 describe('architecture', () => {
-  it('only imports downward: lib <- pipeline <- cli', async () => {
+  it('only imports downward: lib <- module <- pipeline <- cli', async () => {
     const files = await listTsFiles(srcRoot);
     assert.ok(files.length > 0, 'src must contain TypeScript files');
     const violations: string[] = [];
 
     for (const file of files) {
       const source = await readFile(file, 'utf8');
-      const fromRank = RANK[layerOf(file)] ?? 3;
+      const fromRank = RANK[layerOf(file)] ?? 4;
       for (const specifier of importSpecifiers(source)) {
         if (!specifier.startsWith('.')) continue;
         const target = resolve(dirname(file), specifier);
@@ -58,7 +58,7 @@ describe('architecture', () => {
           continue;
         }
         if (!isInside(srcRoot, target)) continue;
-        const toRank = RANK[layerOf(target.replace(/\.js$/, '.ts'))] ?? 3;
+        const toRank = RANK[layerOf(target.replace(/\.js$/, '.ts'))] ?? 4;
         if (toRank > fromRank) {
           violations.push(`${relative(projectRoot, file)} (${layerOf(file)}) imports ${specifier} (${layerOf(target)})`);
         }

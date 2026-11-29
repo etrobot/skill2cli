@@ -120,6 +120,27 @@ function sourceRef(stage) {
   return `SKILL.md section "${stage.sourceSection}"${line}`;
 }
 
+function renderModuleInputsTs() {
+  return [
+    '/**',
+    ' * Pure input rules shared by every pipeline: no I/O, no process, no network.',
+    ' * This is the module layer; it may import lib, never a pipeline.',
+    ' */',
+    `export const PLACEHOLDER_VALUE = ${JSON.stringify(PLACEHOLDER)};`,
+    '',
+    '/** Returns the input names whose value still contains the scaffold placeholder. */',
+    'export function findPlaceholders(inputs: Record<string, unknown>): string[] {',
+    '  const found: string[] = [];',
+    '  for (const [key, value] of Object.entries(inputs)) {',
+    '    const values = Array.isArray(value) ? value : [value];',
+    '    if (values.some((item) => typeof item === \'string\' && item.includes(PLACEHOLDER_VALUE))) found.push(key);',
+    '  }',
+    '  return found;',
+    '}',
+    '',
+  ].join('\n');
+}
+
 function renderConfigTs(ir) {
   const inputs = ir.suggestedInputs;
   const fields = inputs.map((input) => `        ${quoteKey(input.name)}: ${zodFor(input.type)},`).join('\n');
@@ -180,6 +201,7 @@ function renderStagesTs(ir) {
   return [
     "import { readdir } from 'node:fs/promises';",
     "import { PipelineError } from '../../lib/errors.js';",
+    "import { findPlaceholders } from '../../module/inputs/index.js';",
     "import type { StageDefinition } from '../core/types.js';",
     "import type { PipelineConfig } from './config.js';",
     "import type { PipelineDeps } from './deps.js';",
@@ -193,17 +215,6 @@ function renderStagesTs(ir) {
     '}',
     '',
     'type Stage = StageDefinition<PipelineConfig, PipelineDeps, PipelineState>;',
-    '',
-    `const PLACEHOLDER_VALUE = ${JSON.stringify(PLACEHOLDER)};`,
-    '',
-    'function findPlaceholders(inputs: Record<string, unknown>): string[] {',
-    '  const found: string[] = [];',
-    '  for (const [key, value] of Object.entries(inputs)) {',
-    '    const values = Array.isArray(value) ? value : [value];',
-    "    if (values.some((item) => typeof item === 'string' && item.includes(PLACEHOLDER_VALUE))) found.push(key);",
-    '  }',
-    '  return found;',
-    '}',
     '',
     '/**',
     ' * Stages run in array order. Each stage must be safe to re-run and must write',
@@ -506,8 +517,9 @@ function renderReadmeMd(ir) {
     '## Layout',
     '',
     '```',
-    'src/cli.ts                  entry point: plan, run, runs',
+    'src/cli.ts                  entry point: plan, run, runs, login',
     'src/pipeline/core/          types, registry, runner, override handling',
+    'src/module/                 pure domain rules shared by pipelines (no I/O)',
     'src/lib/                    errors, config loading, storage, logging, cleanup',
     `src/pipeline/${ir.pipelineId}/  config schema, deps, stages, registration`,
     'tests/architecture.test.ts  layer and placeholder checks',
@@ -617,7 +629,7 @@ async function addPipeline(ir, intoDirArg, force, generatedAt) {
   if (!(await pathExists(dir))) fail(`existing CLI directory not found: ${dir}`);
 
   const marker = await readMarker(dir);
-  const required = ['src/cli.ts', 'src/pipeline/index.ts', 'src/pipeline/core/registry.ts', 'package.json', 'tsconfig.json'];
+  const required = ['src/cli.ts', 'src/pipeline/index.ts', 'src/pipeline/core/registry.ts', 'src/module/inputs/index.ts', 'package.json', 'tsconfig.json'];
   const missing = [];
   for (const rel of required) {
     if (!(await pathExists(join(dir, rel)))) missing.push(rel);
@@ -648,6 +660,12 @@ async function addPipeline(ir, intoDirArg, force, generatedAt) {
 
   await mkdir(join(dir, 'config'), { recursive: true });
   await mkdir(pipelineDir, { recursive: true });
+  const moduleFile = join(dir, 'src', 'module', 'inputs', 'index.ts');
+  const moduleMissing = !(await pathExists(moduleFile));
+  if (moduleMissing) {
+    await mkdir(dirname(moduleFile), { recursive: true });
+    await writeFile(moduleFile, renderModuleInputsTs(), 'utf8');
+  }
   const pipelineFiles = [
     [join(pipelineDir, 'config.ts'), renderConfigTs(ir)],
     [join(pipelineDir, 'deps.ts'), renderDepsTs(ir)],
@@ -678,7 +696,7 @@ async function addPipeline(ir, intoDirArg, force, generatedAt) {
   const ids = marker.pipelines.map((entry) => entry.pipelineId);
   process.stdout.write(
     [
-      `Added pipeline ${ir.pipelineId} to ${dir} (${pipelineFiles.length + 2} files).`,
+      `Added pipeline ${ir.pipelineId} to ${dir} (${pipelineFiles.length + 2 + (moduleMissing ? 1 : 0)} files).`,
       `  config: config/${ir.pipelineId}.json`,
       `  mapping: ${mappingName}`,
       `  pipelines: ${ids.join(', ')}`,
@@ -759,6 +777,7 @@ async function main() {
     [join(pipelineDir, 'stages.ts'), renderStagesTs(ir)],
     [join(pipelineDir, 'index.ts'), renderIndexTs(ir)],
     [join(outDir, 'src', 'pipeline', 'index.ts'), renderPipelineRegistry([ir.pipelineId])],
+    [join(outDir, 'src', 'module', 'inputs', 'index.ts'), renderModuleInputsTs()],
     [join(outDir, 'config', `${ir.pipelineId}.json`), renderExampleConfig(ir)],
     [join(outDir, 'MAPPING.md'), renderMappingMd(ir, generatedAt)],
     [join(outDir, 'PIPELINES.md'), renderPipelinesMd(marker)],

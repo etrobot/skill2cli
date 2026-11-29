@@ -12,6 +12,7 @@ How each construct in a skill becomes a construct in the generated CLI.
 | A script whose output the next step needs | Previous stage writes `ctx.run.writeArtifact(...)`; next stage reads the state entry | Keep paths in state |
 | `references/*.md` consulted mid-workflow | Read through `config.source.skillDir` at run time, or copy the file into the project | Do not paste long references into a stage |
 | `assets/` used as a template | Copy into the generated `assets/` and read by path | Keep the source file unchanged |
+| A pure rule the skill spells out (matching, scoring, formatting, parsing) | A function in `src/module/<topic>/` that the stage calls | No I/O; module may not import a pipeline |
 | A flag the skill documents (`--limit <n>`) | `inputs.limit: z.number().int().positive()` with `--set limit=3` | Type follows the documented value |
 | A model instruction or judgement step ("summarize", "classify", "rewrite") | A stage calling `ctx.deps.llm.complete({ prompt, systemPrompt })`, reply saved as an artifact | Prompt text verbatim; no SDK import in the stage |
 | A choice between modes (`latest` / `top`) | `inputs.mode` as a string with an enum check, or two stages | Enum is better than a free string |
@@ -197,3 +198,4 @@ example a skill that is pure conversational advice with no artifact.
 | Stage passes locally, fails on re-run | Unverified history write | Write history after verification |
 | Stage imports `@earendil-works/pi-ai` or `fetch`es a provider | AI code outside `lib/llm` | Call `ctx.deps.llm.complete` |
 | Stage hardcodes a model name | Config drift | Put it in `config.llm.model` |
+| Domain rules inlined in a stage | Untestable, duplicated across pipelines | Move pure logic to `src/module/<topic>/` |
