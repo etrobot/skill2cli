@@ -2,3 +2,8 @@
 .screenshots/
 node_modules/
 .trae/
+
+# Local secrets: never commit env files, but keep the template
+.env
+.env.*
+!.env.example

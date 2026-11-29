@@ -1,5 +1,9 @@
 node_modules/
 data/
-.env
 .tmp/
 *.log
+
+# Local secrets: never commit env files, but keep the template
+.env
+.env.*
+!.env.example
